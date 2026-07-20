@@ -2,7 +2,17 @@ import numpy as np
 from numba import njit
 import random
 
+from numba.core.types import none
+
+from Node import Node
+
 random.seed()
+
+# Boltzmann constant
+kb = 8.617333262e-5
+
+# Planck's Constant
+h = 4.135667696e-15
 
 @njit
 def neighbors(L):
@@ -32,6 +42,123 @@ def neighbors(L):
             neighbor_list[i, j, 3, 1] = (j - 1) % L
 
     return neighbor_list
+
+
+@njit
+def site_rates(i, j, lattice, neighbor_list, dep_rate, diff_rate):
+    """
+    Compute the 5 event rates (1 deposition + 4 diffusion) on a site from the current lattice state
+
+    Args:
+        i (int): row index of site
+        j (int): column index of site
+        lattice (np.ndarray): lattice array
+        neighbor_list (np.ndarray): neighbor array
+        dep_rate (float): deposition rate
+        diff_rate (float): diffusion rate
+
+    Returns:
+        np.ndarray: rates of the lattice site
+    """
+
+    rates = np.zeros(5, dtype=np.float64)
+
+    # For deposition
+    if lattice[i, j] == 0:
+        rates[0] = dep_rate
+    # For diffusion
+    else:
+        for k in range(4):
+            ni = neighbor_list[i, j, k, 0]
+            nj = neighbor_list[i, j, k, 1]
+            if lattice[ni, nj] == 0:
+                rates[k + 1] = diff_rate
+
+    return rates
+
+def subtree_sums(node):
+    """
+    Find the subtree sums of the right and left subnodes of a node
+
+    Args:
+        node (Node): a chosen node
+
+    Returns:
+        float: left subtree sum
+        float: right subtree sum
+    """
+
+    if node.left is not None and node.right is not None:
+        return node.left.subtree_sum, node.right.subtree_sum
+    elif node.left is not None and node.right is None:
+        return node.left.subtree_sum, 0.0
+    elif node.left is None and node.right is not None:
+        return 0.0, node.right.subtree_sum
+    else:
+        return 0.0, 0.0
+
+def build_nodes(low, high, nodes):
+    """
+    Build a balanced binary tree over nodes from index low to high using recursion
+
+    Args:
+        low (int): starting index
+        high (int): ending index
+        nodes (list): list of nodes
+
+    Returns:
+        Node/None: root Node of binary tree or None if index range is empty
+    """
+
+    if low >= high:
+        return None
+
+    middle = (low + high)//2
+
+    node = nodes[middle]
+
+    # Build branches
+    node.left = build_nodes(low, middle, nodes)
+    node.right = build_nodes(middle + 1, high, nodes)
+
+    # Set parents for child nodes
+    if node.left is not None:
+        node.left.parent = node
+    if node.right is not None:
+        node.right.parent = node
+
+    # Calculate subtree sums
+    left_sum, right_sum = subtree_sums(node)
+    node.subtree_sum = left_sum + node.rate + right_sum
+
+    return node
+
+
+def build_tree(events, rates):
+    """
+    Build a binary tree from an ordered list of events and their rates
+
+    Args:
+        events (np.ndarray): array of all events
+        rates (np.ndarray): array of corresponding rates
+
+    Returns:
+        Node: root node of tree
+        list: list of all nodes
+    """
+
+    nodes = []
+
+    for p, r in zip(events, rates):
+        nodes.append(Node(p, r))
+
+    low = 0
+    high = len(nodes)
+
+    root = build_nodes(low, high, nodes)
+
+    return root, nodes
+
 
 @njit
 def build_events(lattice, neighbor_list, dep_rate, diff_rate, L):
