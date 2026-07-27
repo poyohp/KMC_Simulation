@@ -1,11 +1,9 @@
+from binary_tree import *
 import numpy as np
 from numba import njit
 import random
 
-from numba.core.types import none
-
-from Node import Node
-
+# Seed random number generator with system time
 random.seed()
 
 # Boltzmann constant
@@ -14,151 +12,9 @@ kb = 8.617333262e-5
 # Planck's Constant
 h = 4.135667696e-15
 
-@njit
-def neighbors(L):
-    """
-    Get neighbor indexes for every lattice and store in an array
-
-    Args:
-        L (int): lattices per side
-
-    Returns:
-        np.ndarray: index of neighbor cells
-    """
-    neighbor_list = np.zeros((L, L, 4, 2), dtype=np.int64)
-
-    for i in range(L):
-        for j in range(L):
-            neighbor_list[i, j, 0, 0] = (i + 1) % L
-            neighbor_list[i, j, 0, 1] = j
-
-            neighbor_list[i, j, 1, 0] = (i - 1) % L
-            neighbor_list[i, j, 1, 1] = j
-
-            neighbor_list[i, j, 2, 0] = i
-            neighbor_list[i, j, 2, 1] = (j + 1) % L
-
-            neighbor_list[i, j, 3, 0] = i
-            neighbor_list[i, j, 3, 1] = (j - 1) % L
-
-    return neighbor_list
-
-
-@njit
-def site_rates(i, j, lattice, neighbor_list, dep_rate, diff_rate):
-    """
-    Compute the 5 event rates (1 deposition + 4 diffusion) on a site from the current lattice state
-
-    Args:
-        i (int): row index of site
-        j (int): column index of site
-        lattice (np.ndarray): lattice array
-        neighbor_list (np.ndarray): neighbor array
-        dep_rate (float): deposition rate
-        diff_rate (float): diffusion rate
-
-    Returns:
-        np.ndarray: rates of the lattice site
-    """
-
-    rates = np.zeros(5, dtype=np.float64)
-
-    # For deposition
-    if lattice[i, j] == 0:
-        rates[0] = dep_rate
-    # For diffusion
-    else:
-        for k in range(4):
-            ni = neighbor_list[i, j, k, 0]
-            nj = neighbor_list[i, j, k, 1]
-            if lattice[ni, nj] == 0:
-                rates[k + 1] = diff_rate
-
-    return rates
-
-def subtree_sums(node):
-    """
-    Find the subtree sums of the right and left subnodes of a node
-
-    Args:
-        node (Node): a chosen node
-
-    Returns:
-        float: left subtree sum
-        float: right subtree sum
-    """
-
-    if node.left is not None and node.right is not None:
-        return node.left.subtree_sum, node.right.subtree_sum
-    elif node.left is not None and node.right is None:
-        return node.left.subtree_sum, 0.0
-    elif node.left is None and node.right is not None:
-        return 0.0, node.right.subtree_sum
-    else:
-        return 0.0, 0.0
-
-def build_nodes(low, high, nodes):
-    """
-    Build a balanced binary tree over nodes from index low to high using recursion
-
-    Args:
-        low (int): starting index
-        high (int): ending index
-        nodes (list): list of nodes
-
-    Returns:
-        Node/None: root Node of binary tree or None if index range is empty
-    """
-
-    if low >= high:
-        return None
-
-    middle = (low + high)//2
-
-    node = nodes[middle]
-
-    # Build branches
-    node.left = build_nodes(low, middle, nodes)
-    node.right = build_nodes(middle + 1, high, nodes)
-
-    # Set parents for child nodes
-    if node.left is not None:
-        node.left.parent = node
-    if node.right is not None:
-        node.right.parent = node
-
-    # Calculate subtree sums
-    left_sum, right_sum = subtree_sums(node)
-    node.subtree_sum = left_sum + node.rate + right_sum
-
-    return node
-
-
-def build_tree(events, rates):
-    """
-    Build a binary tree from an ordered list of events and their rates
-
-    Args:
-        events (np.ndarray): array of all events
-        rates (np.ndarray): array of corresponding rates
-
-    Returns:
-        Node: root node of tree
-        list: list of all nodes
-    """
-
-    nodes = []
-
-    for p, r in zip(events, rates):
-        nodes.append(Node(p, r))
-
-    low = 0
-    high = len(nodes)
-
-    root = build_nodes(low, high, nodes)
-
-    return root, nodes
-
+# Lattice Labels
+VACANT = 0
+FILLED = 1
 
 @njit
 def build_events(lattice, neighbor_list, dep_rate, diff_rate, L):
@@ -249,37 +105,52 @@ def simulate(max_time, L, dep_rate, diff_rate):
          diff_rate (float): diffusion rate
 
     Returns:
-        list: system state list
+        np.ndarray: system state array
     """
+    # Preallocate a chunk of memory
+    Y = np.empty((1000, L, L), dtype=np.int64)
+    step_count = 0
+    counter = 0
 
-    Y = []
     lattice = np.zeros((L, L), dtype=np.int64)
     neighbor_list = neighbors(L)
 
-    # Initial state
-    Y.append(lattice.copy())
-
     t = 0
+
+    # Initialize binary tree
+    events, locations, rates = build_node_lists(lattice, neighbor_list, dep_rate, diff_rate, L)
+    root, nodes = build_tree(events, locations, rates)
 
     # Simulation loop
     while t < max_time:
-        dep_events, diff_events = build_events(lattice, neighbor_list, dep_rate, diff_rate, L)
-        event, idx, rate_sum = pick_event(dep_events, diff_events, L)
 
-        # Check type of event
-        if event == "none":
+        rate_sum = root.subtree_sum
+
+        if rate_sum <= 0:
             break
-        elif event == "deposition":
-            lattice[idx] = 1
-        else:
-            i, j = idx[0]
-            ni, nj = neighbor_list[idx[1]]
 
-            lattice[i, j] = 0
-            lattice[ni, nj] = 1
+        x = random.random()*rate_sum
 
-        # Store lattice state in system list
-        Y.append(lattice.copy())
+        node = select_node(root, x)
+
+        if node.process == DEPOSITION:
+            si, sj = node.location[0]
+            lattice[si, sj] = FILLED
+        elif node.process == DIFFUSION:
+            si, sj = node.location[0]
+            di, dj = node.location[1]
+            lattice[si, sj] = VACANT
+            lattice[di, dj] = FILLED
+
+        update_tree(node, nodes, lattice, neighbor_list, L, dep_rate, diff_rate)
+
+        # Store lattice state in system array
+        Y[counter] = lattice
+        counter += 1
+
+        # If no more space in array, allocate more
+        if counter >= Y.shape[0]:
+            Y = np.concatenate((Y, np.empty_like(Y)))
 
         # Advance time
         dt = -np.log(np.random.rand()) / rate_sum
@@ -297,7 +168,7 @@ if __name__ == "__main__":
     diff_rate = 5.0
 
     # Max simulation time
-    max_time = 1000.0
+    max_time = 1.0
 
     Y = simulate(max_time, L, dep_rate, diff_rate)
 
