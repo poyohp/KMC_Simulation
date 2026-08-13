@@ -1,16 +1,12 @@
 from binary_tree import *
 import numpy as np
 from numba import njit
+from emt import get_frequencies
+from rate_constants import tst_rate
 import random
 
 # Seed random number generator with system time
 random.seed()
-
-# Boltzmann constant
-kb = 8.617333262e-5
-
-# Planck's Constant
-h = 4.135667696e-15
 
 # Lattice Labels
 VACANT = 0
@@ -109,7 +105,6 @@ def simulate(max_time, L, dep_rate, diff_rate):
     """
     # Preallocate a chunk of memory
     Y = np.empty((1000, L, L), dtype=np.int64)
-    step_count = 0
     counter = 0
 
     lattice = np.zeros((L, L), dtype=np.int64)
@@ -163,16 +158,25 @@ if __name__ == "__main__":
     # Lattices per side
     L = 50
 
+    # System temperature
+    T = 1
+
     # Event variables
     dep_rate = 1.0
-    diff_rate = 5.0
+
+    e_bar, freq_min, freq_shift = get_frequencies()
+    print(len(freq_min), freq_min)
+    print(len(freq_shift), freq_shift)
+    diff_rate = tst_rate(T, e_bar, freq_min, freq_shift)
+    #print(diff_rate)
 
     # Max simulation time
-    max_time = 1.0
+    max_time = 0.1
 
     Y = simulate(max_time, L, dep_rate, diff_rate)
 
     print(Y)
+    print(Y.shape)
 
 
 
